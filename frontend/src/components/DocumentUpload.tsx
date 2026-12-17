@@ -8,7 +8,18 @@ import {
   Loader2,
 } from "lucide-react";
 import { Document } from "../types";
-import { api } from "../services/api";
+import {
+  ALLOWED_EXTENSIONS,
+  ALLOWED_MIME_TYPES,
+  IMAGE_UPLOAD_MESSAGE,
+  MAX_UPLOAD_MB,
+  api,
+} from "../services/api";
+
+const UPLOAD_EXTENSIONS = ALLOWED_EXTENSIONS ?? [".pdf"];
+const UPLOAD_MIME_TYPES = ALLOWED_MIME_TYPES ?? ["application/pdf"];
+const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".tif", ".tiff"];
+const UPLOAD_MAX_MB = MAX_UPLOAD_MB ?? 25;
 
 interface DocumentUploadProps {
   courseId: number;
@@ -97,19 +108,24 @@ export const DocumentUpload: React.FC<DocumentUploadProps> = ({
     if (!files || files.length === 0) return;
     const file = files[0];
 
-    // Validate size (25MB limit)
-    const MAX_SIZE = 25 * 1024 * 1024;
-    if (file.size > MAX_SIZE) {
-      setError("File exceeds maximum allowed size of 25MB");
+    // Validate size against shared MAX_UPLOAD_MB limit
+    const maxSizeBytes = UPLOAD_MAX_MB * 1024 * 1024;
+    if (file.size > maxSizeBytes) {
+      setError(`File exceeds maximum allowed size of ${UPLOAD_MAX_MB}MB`);
       return;
     }
 
-    // Validate type (PDF or plain text)
-    const allowedTypes = ["application/pdf", "text/plain"];
-    const isPdf = file.name.toLowerCase().endsWith(".pdf");
-    const isTxt = file.name.toLowerCase().endsWith(".txt");
-    if (!allowedTypes.includes(file.type) && !isPdf && !isTxt) {
-      setError("Unsupported file format. Please upload a PDF or plain text file.");
+    // Validate type against backend-supported extensions and MIME types
+    const lowerName = file.name.toLowerCase();
+    if (file.type.startsWith("image/") || IMAGE_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) {
+      setError(IMAGE_UPLOAD_MESSAGE);
+      return;
+    }
+    const hasAllowedExt = UPLOAD_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+    if (!UPLOAD_MIME_TYPES.includes(file.type) && !hasAllowedExt) {
+      setError(
+        `Unsupported file format. Please upload ${UPLOAD_EXTENSIONS.join(", ")} files.`
+      );
       return;
     }
 
@@ -211,16 +227,15 @@ export const DocumentUpload: React.FC<DocumentUploadProps> = ({
         onDragOver={handleDrag}
         onDrop={handleDrop}
         onClick={() => fileInputRef.current?.click()}
-        className={`bg-surface rounded-2xl p-8 text-center cursor-pointer border-2 border-dashed transition-all shadow-sm ${
-          dragActive
-            ? "border-primary bg-primary-light/60 scale-[1.01]"
-            : "border-line hover:border-primary hover:bg-primary-light/25"
-        }`}
+        className={`bg-surface rounded-2xl p-8 text-center cursor-pointer border-2 border-dashed transition-all shadow-sm ${dragActive
+          ? "border-primary bg-primary-light/60 scale-[1.01]"
+          : "border-line hover:border-primary hover:bg-primary-light/25"
+          }`}
       >
         <input
           ref={fileInputRef}
           type="file"
-          accept=".pdf,.txt"
+          accept={UPLOAD_EXTENSIONS.join(",")}
           onChange={(e) => handleFiles(e.target.files)}
           className="hidden"
         />
@@ -237,7 +252,7 @@ export const DocumentUpload: React.FC<DocumentUploadProps> = ({
           {uploading ? "Uploading & queuing document..." : "Upload course syllabus or study materials"}
         </h4>
         <p className="text-xs text-muted max-w-sm mx-auto">
-          Drag and drop PDF textbooks, lecture slides, or markdown notes (up to 25MB).
+          Drag and drop PDF textbooks, lecture slides, or notes (PDF only, up to {UPLOAD_MAX_MB}MB).
         </p>
       </div>
 
@@ -263,7 +278,7 @@ export const DocumentUpload: React.FC<DocumentUploadProps> = ({
           </div>
         ) : documents.length === 0 ? (
           <div className="p-6 rounded-xl border border-line bg-surface text-center text-xs text-muted shadow-sm">
-            No documents uploaded yet. Upload a PDF or notes file to get started.
+            No documents uploaded yet. Upload a PDF to get started.
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -287,7 +302,10 @@ export const DocumentUpload: React.FC<DocumentUploadProps> = ({
                       {new Date(doc.created_at).toLocaleDateString()}
                     </p>
                     {doc.error && (
-                      <p className="text-[11px] text-error mt-0.5 truncate max-w-xs sm:max-w-md">
+                      <p
+                        className={`text-[11px] mt-0.5 truncate max-w-xs sm:max-w-md ${doc.status === "ready" ? "text-muted" : "text-error"}`}
+                        title={doc.error}
+                      >
                         {doc.error}
                       </p>
                     )}
@@ -298,7 +316,11 @@ export const DocumentUpload: React.FC<DocumentUploadProps> = ({
                   {renderStatusBadge(doc)}
                   <button
                     onClick={() => handleReprocess(doc.id)}
-                    disabled={reprocessingId === doc.id || doc.status === "processing"}
+                    disabled={
+                      reprocessingId === doc.id ||
+                      doc.status === "queued" ||
+                      doc.status === "processing"
+                    }
                     title="Reprocess document"
                     className="p-1.5 rounded-lg text-muted hover:text-heading hover:bg-codeblock transition disabled:opacity-40 text-xs font-semibold min-h-[44px]"
                   >

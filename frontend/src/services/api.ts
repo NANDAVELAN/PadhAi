@@ -2,7 +2,6 @@ import {
   AttemptResult,
   AttemptSubmission,
   ChatHistoryResponse,
-  ChatReplyResponse,
   ChatStreamCallbacks,
   ChatStreamRequest,
   Course,
@@ -30,8 +29,11 @@ const API_BASE_URL =
     : "";
 
 export const MAX_UPLOAD_MB = 25;
-export const ALLOWED_EXTENSIONS = [".pdf", ".txt"];
-export const ALLOWED_MIME_TYPES = ["application/pdf", "text/plain"];
+// Only PDFs are processed by the backend ingestion pipeline (see backend/app/api/courses.py).
+export const ALLOWED_EXTENSIONS = [".pdf"];
+export const ALLOWED_MIME_TYPES = ["application/pdf"];
+export const IMAGE_UPLOAD_MESSAGE =
+  "Image uploads (PNG, JPG, JPEG, TIFF) are not supported yet. Please upload a PDF; you can save or scan images to PDF first.";
 
 export class ApiError extends Error {
   status: number;
@@ -222,22 +224,6 @@ export const api = {
     return request<ChatHistoryResponse>(`/api/courses/${courseId}/chat/history`);
   },
 
-  async sendChatMessage(
-    courseId: number,
-    message: string,
-    userToneSetting: "full" | "balanced" | "serious" | "english_only" = "balanced",
-    intent?: string
-  ): Promise<ChatReplyResponse> {
-    return request<ChatReplyResponse>(`/api/courses/${courseId}/chat`, {
-      method: "POST",
-      body: JSON.stringify({
-        message,
-        user_tone_setting: userToneSetting,
-        intent,
-      }),
-    });
-  },
-
   async streamChatMessage(
     courseId: number,
     payload: ChatStreamRequest,
@@ -268,7 +254,12 @@ export const api = {
       } catch {
         errorData = errText;
       }
-      const err = new ApiError(response.status, `HTTP error ${response.status}`, errorData);
+      const detail = typeof errorData?.detail === "string" ? errorData.detail : null;
+      const err = new ApiError(
+        response.status,
+        detail ?? `HTTP error ${response.status}`,
+        errorData
+      );
       callbacks.onError?.(err);
       throw err;
     }
@@ -281,6 +272,16 @@ export const api = {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    // Outside the loop: a network chunk can end between an "event:" line and its "data:" line.
+    let currentEvent = "message";
+
+    let doneCalled = false;
+    const emitDoneOnce = () => {
+      if (!doneCalled) {
+        doneCalled = true;
+        callbacks.onDone?.();
+      }
+    };
 
     try {
       while (true) {
@@ -291,7 +292,6 @@ export const api = {
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
 
-        let currentEvent = "message";
         for (const line of lines) {
           const trimmed = line.trim();
           if (!trimmed) {
@@ -299,9 +299,9 @@ export const api = {
             continue;
           }
           if (trimmed.startsWith("event:")) {
-            currentEvent = trimmed.replace("event:", "").trim();
+            currentEvent = trimmed.slice("event:".length).trim();
           } else if (trimmed.startsWith("data:")) {
-            const rawData = trimmed.replace("data:", "").trim();
+            const rawData = trimmed.slice("data:".length).trim();
             try {
               const data = JSON.parse(rawData);
               switch (currentEvent) {
@@ -309,22 +309,25 @@ export const api = {
                   callbacks.onAgent?.(data.agent);
                   break;
                 case "route_source":
-                  callbacks.onRouteSource?.(data.route_source);
+                  callbacks.onRouteSource?.(data.source ?? data.route_source);
                   break;
                 case "chip":
                   callbacks.onChip?.(data);
+                  break;
+                case "action_result":
+                  callbacks.onActionResult?.(data);
                   break;
                 case "token":
                   callbacks.onToken?.(data.token);
                   break;
                 case "replace":
-                  callbacks.onReplace?.(data.text);
+                  callbacks.onReplace?.(data.reply ?? data.text);
                   break;
                 case "citations":
                   callbacks.onCitations?.(data.citations || [], data.sources);
                   break;
                 case "done":
-                  callbacks.onDone?.();
+                  emitDoneOnce();
                   break;
               }
             } catch {
@@ -333,7 +336,7 @@ export const api = {
           }
         }
       }
-      callbacks.onDone?.();
+      emitDoneOnce();
     } catch (err: any) {
       callbacks.onError?.(err);
       throw err;
@@ -369,11 +372,14 @@ export const api = {
 
   async updateStudySession(
     sessionId: number,
-    payload: StudySessionUpdateRequest
+    payload: StudySessionUpdateRequest,
+    opts: { keepalive?: boolean } = {}
   ): Promise<StudySessionResponse> {
     return request<StudySessionResponse>(`/api/sessions/${sessionId}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
+      // keepalive lets the final update survive the page closing
+      keepalive: opts.keepalive,
     });
   },
 
@@ -381,7 +387,7 @@ export const api = {
     sessionId: number,
     payload: BreakEventCreateRequest
   ): Promise<BreakEventResponse> {
-    return request<BreakEventResponse>(`/api/sessions/${sessionId}/break-events`, {
+    return request<BreakEventResponse>(`/api/sessions/${sessionId}/breaks`, {
       method: "POST",
       body: JSON.stringify(payload),
     });
@@ -502,6 +508,13 @@ export const api = {
     });
   },
 
+  // Dashboard summary across all courses (measured data only)
+  async getDashboardSummary(timeZone: string | undefined = browserTimeZone()): Promise<DashboardSummary> {
+    // Days and streaks are counted in the student's own timezone.
+    const query = timeZone ? `?tz=${encodeURIComponent(timeZone)}` : "";
+    return request<DashboardSummary>(`/api/dashboard${query}`);
+  },
+
   // Weekly Recap
   async getWeeklyRecap(courseId: number): Promise<WeeklyRecapResponse> {
     return request<WeeklyRecapResponse>(`/api/courses/${courseId}/recap`);
@@ -514,6 +527,57 @@ export interface WeeklyRecapResponse {
   focus_highlight: string;
   next_week_goal: string;
   is_fallback: boolean;
+  /** False when nothing was recorded in the 7-day window. */
+  has_activity?: boolean;
+  stats?: WeeklyRecapStats | null;
+}
+
+/** The browser's IANA timezone (e.g. "Asia/Kolkata"), or undefined if unavailable. */
+export function browserTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface DashboardTrendDay {
+  date: string;
+  focus_pct: number | null;
+  drowsy_minutes: number | null;
+  sessions: number;
+}
+
+export interface DashboardMasteryEntry {
+  topic_id: number;
+  topic: string;
+  course_id: number;
+  course_name: string;
+  mastery_pct: number;
+  attempts: number;
+}
+
+export interface DashboardSummary {
+  /** IANA zone the days/streak were computed in. */
+  timezone?: string;
+  course_count: number;
+  due_cards: number;
+  focus_avg_7d: number | null;
+  streak_days: number;
+  trend: DashboardTrendDay[];
+  mastery: DashboardMasteryEntry[];
+}
+
+export interface WeeklyRecapStats {
+  days: number;
+  session_count: number;
+  total_minutes: number;
+  avg_focus: number | null;
+  drowsy_minutes: number;
+  quizzes_taken: number;
+  accuracy_pct: number | null;
+  flashcards_reviewed: number;
+  mastered_topics: number;
 }
 
 export interface StudySessionResponse {
