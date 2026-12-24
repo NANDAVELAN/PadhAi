@@ -20,12 +20,14 @@ import {
   Video,
   XCircle,
 } from "lucide-react";
+import { renderMarkdownContent } from "./buddy/CompanionChat";
 import { MASCOT_NAME } from "../brand";
 import { api, ApiError } from "../services/api";
 import {
   Course,
   Lesson,
   LessonProgress,
+  LessonProgressUpdateRequest,
   RoadmapItem,
   SourceReference,
 } from "../types";
@@ -60,6 +62,7 @@ export const LessonView: React.FC<LessonViewProps> = ({
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [progress, setProgress] = useState<LessonProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabType>("notes");
 
   // In-flight request guards to prevent duplicate concurrent calls
@@ -173,18 +176,24 @@ export const LessonView: React.FC<LessonViewProps> = ({
     }
   };
 
+  const saveProgress = async (change: LessonProgressUpdateRequest): Promise<boolean> => {
+    setSaveError(null);
+    try {
+      setProgress(await api.updateLessonProgress(course.id, roadmapItem.id, taskId, change));
+      return true;
+    } catch (err) {
+      setSaveError(err instanceof ApiError ? err.message : "Please check your connection.");
+      return false;
+    }
+  };
+
   const handleToggleSectionComplete = async (sectionId: string) => {
     if (!progress) return;
     const isCompleted = progress.sections_completed.includes(sectionId);
-    try {
-      const updated = await api.updateLessonProgress(course.id, roadmapItem.id, taskId, {
-        section_id: sectionId,
-        section_completed: !isCompleted,
-      });
-      setProgress(updated);
-    } catch (err) {
-      console.error("Failed to update section progress", err);
-    }
+    await saveProgress({
+      section_id: sectionId,
+      section_completed: !isCompleted,
+    });
   };
 
   const handleRevealHint = (exerciseId: string, totalHints: number) => {
@@ -199,15 +208,10 @@ export const LessonView: React.FC<LessonViewProps> = ({
   };
 
   const handleMarkExerciseComplete = async (exerciseId: string) => {
-    try {
-      const updated = await api.updateLessonProgress(course.id, roadmapItem.id, taskId, {
-        exercise_id: exerciseId,
-        exercise_attempt: { solved: true, answer: "Solved by student" },
-      });
-      setProgress(updated);
-    } catch (err) {
-      console.error("Failed to record exercise attempt", err);
-    }
+    await saveProgress({
+      exercise_id: exerciseId,
+      exercise_attempt: { solved: true, answer: "Solved by student" },
+    });
   };
 
   const handleSelectQuizOption = (questionId: string, option: string) => {
@@ -227,45 +231,24 @@ export const LessonView: React.FC<LessonViewProps> = ({
     const score = questions.length > 0 ? (correctCount / questions.length) * 100 : 0;
     setQuizSubmitted(true);
 
-    try {
-      const updated = await api.updateLessonProgress(course.id, roadmapItem.id, taskId, {
-        quiz_score: score,
-        quiz_completed: true,
-      });
-      setProgress(updated);
-    } catch (err) {
-      console.error("Failed to persist quiz score", err);
-    }
+    await saveProgress({
+      quiz_score: score,
+      quiz_completed: true,
+    });
   };
 
   const handleSaveReflection = async () => {
     setSavingReflection(true);
-    try {
-      const updated = await api.updateLessonProgress(course.id, roadmapItem.id, taskId, {
-        reflection: reflectionText,
-      });
-      setProgress(updated);
-    } catch (err) {
-      console.error("Failed to save reflection", err);
-    } finally {
-      setSavingReflection(false);
-    }
+    await saveProgress({ reflection: reflectionText });
+    setSavingReflection(false);
   };
 
   const handleToggleLessonComplete = async () => {
     if (!progress) return;
     const newStatus = !progress.completed;
-    try {
-      const updated = await api.updateLessonProgress(course.id, roadmapItem.id, taskId, {
-        completed: newStatus,
-        add_time_seconds: 300,
-      });
-      setProgress(updated);
-      if (newStatus && onLessonCompleted) {
-        onLessonCompleted();
-      }
-    } catch (err) {
-      console.error("Failed to toggle lesson completion", err);
+    const saved = await saveProgress({ completed: newStatus });
+    if (saved && newStatus && onLessonCompleted) {
+      onLessonCompleted();
     }
   };
 
@@ -280,7 +263,7 @@ export const LessonView: React.FC<LessonViewProps> = ({
     try {
       const replyRes = await api.sendLessonChatMessage(course.id, roadmapItem.id, taskId, {
         message: textToSend,
-        current_section_title: lesson?.content.sections?.[0]?.title,
+        history: chatMessages.slice(-6).map(({ role, content }) => ({ role, content: content.slice(0, 600) })),
       });
       setChatMessages((prev) => [
         ...prev,
@@ -397,7 +380,7 @@ export const LessonView: React.FC<LessonViewProps> = ({
             </div>
             <div className="flex items-center justify-between text-[10px] text-muted pt-1">
               <span>{completedSectionsCount}/{totalSections} Sections</span>
-              <span>{progress?.quiz_completed ? "Quiz Passed" : "Quiz Pending"}</span>
+              <span>{progress?.quiz_completed ? "Quiz Done" : "Quiz Pending"}</span>
             </div>
           </div>
         </div>
@@ -489,6 +472,16 @@ export const LessonView: React.FC<LessonViewProps> = ({
           >
             Retry
           </button>
+        </div>
+      )}
+
+      {saveError && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl bg-error-light border border-error/25 text-error text-xs flex items-center gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>Not saved: {saveError}</span>
         </div>
       )}
 
@@ -1022,7 +1015,7 @@ export const LessonView: React.FC<LessonViewProps> = ({
 
             {progress?.quiz_score !== null && progress?.quiz_score !== undefined && (
               <div className="px-3 py-1 rounded-xl bg-primary-light border border-primary/25 text-xs font-bold text-primary">
-                Score: {progress.quiz_score}%
+                Score: {Math.round(progress.quiz_score)}%
               </div>
             )}
           </div>
@@ -1167,7 +1160,11 @@ export const LessonView: React.FC<LessonViewProps> = ({
                         : "bg-surface border border-line text-body rounded-bl-none shadow-sm"
                     }`}
                   >
-                    <p className="whitespace-pre-line">{msg.content}</p>
+                    {msg.role === "user" ? (
+                      <p className="whitespace-pre-line">{msg.content}</p>
+                    ) : (
+                      renderMarkdownContent(msg.content)
+                    )}
 
                     {msg.sources && msg.sources.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-line text-[10px] text-primary">

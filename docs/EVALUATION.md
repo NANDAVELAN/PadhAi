@@ -33,6 +33,12 @@ These show the code works as written. **They are not quality measurements.** The
 | 2026-12-12 | `12cc0e5` | Frontend `tsc --noEmit`, `vite build` | clean, builds |
 | 2026-12-12 | `daff99b` branch state | Clean clone on an empty Postgres (pgvector), emulator sign-in | All 9 migrations applied (`010` added later), backend started, sign-up and signed-in calls worked, a 3-page PDF reached `ready` in 12 s |
 | 2026-12-12 | `d435cd7` | Backup and restore into a scratch database | Alembic revision and row counts matched |
+| 2026-12-24 | `90ba987` | Backend `pytest`; `ruff check` (backend and `scripts/`) | 410 passed; clean |
+| 2026-12-24 | `90ba987` | Frontend `vitest`; `tsc && vite build` | 176 passed; builds |
+| 2026-12-24 | `90ba987` | Parallel requests on Postgres with a scripted fake AI (no browser) | Four roadmap clicks saved one plan, also while an upload was open; eight first buddy requests all gave 200; re-extracted topics were still there after the request |
+| 2026-12-24 | `c501f86` | Backend `pytest`; `ruff check` (backend and `scripts/`) | 423 passed; clean |
+| 2026-12-24 | `c501f86` | Frontend `vitest`; `tsc && vite build` | 178 passed; builds |
+| 2026-12-24 | `2053404` | Backend `pytest`; `ruff check`; frontend `vitest`; build | 437 passed; clean; 179 passed; builds |
 
 Notable test groups:
 
@@ -150,13 +156,72 @@ Scripts: `scripts/load_test.py`, `scripts/load_test_k6.js`. These hit only `GET 
 
 This is a single run with one document and five questions. It is a smoke test, not a quality measurement.
 
+### 3.1 Second browser run, 2026-12-23
+
+**Setup:** installed Chrome driven by a script, Firebase **emulator** with a test account, a separate empty Postgres database (deleted afterwards), local BGE-M3 on CPU, Groq `gpt-oss-120b` / `gpt-oss-20b` with OpenRouter as failover. One 17-page PDF (21 chunks, 9 topics). Code: `23b3924`, then the fixes below.
+
+| Part | What was seen |
+|---|---|
+| Flashcards | 5 cards made and rated; review dates and ease changed in the database |
+| Study plan | 5 days with 3 tasks each; ticks were kept after a reload |
+| Lesson | Notes, example, links, videos, hints, self-check, reflection, lesson tutor and "complete" all worked. The first one took 36 s, because Groq's limit was reached and OpenRouter answered |
+| Chat | Tanglish answer with sources, flashcards after confirming, progress report, off-notes question declined with no sources |
+| Quiz, recap, dashboard | 5 answers saved (1 right on purpose); the counts matched |
+| Camera | A still photo of a face: found, "focused". A blank picture: "uncertain". Test alerts showed. The only session data sent to the backend was `pomodoros`, `focus_avg`, `drowsy_minutes` and `ended` |
+| Voice | "Listen" passed the answer to the browser's speech engine; the microphone button showed "Listening" |
+
+**Bugs found and fixed:** a made-up 85% focus score without the camera (`9646fd7`), old due dates in Browse (`3ed5bcd`), an empty-looking focus chart with one day of data (`c0d9165`), unrounded lesson score and unchecked claims about videos (`f952529`), chat ignoring the flashcard topic (`502b8da`), and a stuck camera badge.
+
+**Not tested:** a real person on a real webcam, real speech in or out, Firebase production sign-in, re-planning, quiz and plan actions from chat, other browsers, phones.
+
+**Tutor fixes, small before/after check** (`1581eb3`, `23b3924`): throwaway questions written by an AI, one run each. This is an app check, not a quality measurement.
+
+| | `gpt-oss-120b` before | after | `gpt-oss-20b` before | after |
+|---|---|---|---|---|
+| Empty replies | 0 of 8 | 0 of 9 | 3 of 8 | 0 of 9 |
+| Tanglish questions answered mostly in English (of 6) | 1 | 0 | not comparable (3 were empty) | 2 |
+
+The Tanglish detector marked 49 of the 50 Tanglish paper questions and none of the 50 English ones. It was not tuned on them. The Paper 1 results in [section 7](#7-paper-1-evaluation) were made **before** these fixes, so a new answer run will not match them.
+
+### 3.2 Third browser run, 2026-12-24
+
+**Setup:** as in 3.1, with a new empty database and one 3-page PDF (3 chunks, 3 topics). Code: `e85a971`, then the fixes below. One run, a smoke test.
+
+| Part | What was seen |
+|---|---|
+| Upload | Ready in 15 s. The real name, `Unit 1 - Bio & CPU notes (final).pdf`, showed in the file list and in the chat sources |
+| Quiz from chat | 5 questions after confirming. The first try used the wrong topic; correct after the fix |
+| Plan from chat | A new 14-day plan, then a re-plan, both after confirming |
+| "Re-plan from Mastery" | The day with a ticked task was kept; the other days were replaced |
+| Screen sizes | Dashboard, all six course tabs and all eight lesson tabs at 390 px: no sideways scrolling after the fix. The top bar with the camera on also fits at ten widths from 360 to 1024 px |
+| Lesson tutor | Answer formatted, no raw `**` marks |
+| Break pop-up | With the browser clock moved 26 minutes ahead, it showed on the quiz tab and closed when dismissed |
+
+**Bugs found and fixed:** a quiz on the wrong topic when the student used another form of the word, raw `**` marks and a repeated source list in chat answers, the Knowledge Base panel showing on every tab, a top bar wider than phone and tablet screens, and chat asking to "replan" when there was no plan yet.
+
+### 3.3 Fourth browser run, 2026-12-24
+
+**Setup:** Chrome, a new empty database, the auth emulator, real BGE-M3, Groq `openai/gpt-oss-120b` and `openai/gpt-oss-20b`. One course with two PDFs (3 and 17 pages) that share page numbers. Code: `2053404`. One run, a smoke test.
+
+| Part | What was seen |
+|---|---|
+| "hi" and "Thanks a lot!" | Fixed friendly replies |
+| A question on page 2 of each PDF | Each answer named the right PDF |
+| "explain that more simply" | Explained the question before it, with the right page |
+| Off-topic question (cricket) | Declined, no sources |
+| Saved messages after a reload | The companion chat showed the PDF name |
+| Lesson chat: "What is RuBisCO?", then "What does it fix, and onto what?" | The second answer was about RuBisCO |
+| Second try for citations | Not needed in this run, so seen only in unit tests |
+
+**Not tested:** a real phone (only Chrome windows of that size), and what 3.1 lists except re-planning and quiz and plan actions.
+
 ---
 
 ## 4. Not measured
 
-- Retrieval quality with the real embedder (BGE-M3) on Postgres and pgvector.
+- Retrieval quality beyond the two courses of the [Paper 1 evaluation](#7-paper-1-evaluation).
 - Answer correctness and faithfulness: whether answers say only what the notes say.
-- Citation accuracy after the `ff5c861` fix.
+- Citation accuracy after the `ff5c861` fix (pages were seen in a browser, not checked one by one).
 - The refusal rate on unanswerable questions with real retrieval. Given the finding above, it is expected to depend entirely on the AI model.
 - Router accuracy with a real model (`--live`).
 - Quiz and flashcard quality: correctness, difficulty, duplicates.
@@ -170,6 +235,8 @@ This is a single run with one document and five questions. It is a smoke test, n
 ---
 
 ## 5. What is still missing for a paper
+
+This list was written before the [Paper 1 evaluation](#7-paper-1-evaluation), which now covers part of items 1 to 4 and 6, for two courses.
 
 1. **A real retrieval dataset.** Real course PDFs (with permission), questions written by people who did not write the code, expected pages, and unanswerable questions. None exists yet. The current `eval/retrieval_set.json` (30 items) has an unknown source, so it should not be used as paper evidence.
 2. **A valid retrieval run.** BGE-M3, Postgres with pgvector, the current chunker. Report Hit@k, MRR and top-1 page accuracy, with the commit and a saved result file.
@@ -207,7 +274,11 @@ How to run them is in [SETUP.md](SETUP.md#8-running-the-tests-and-evals).
 
 Harness for the paper "Should the Tutor Answer?". Question rules: [WRITING_GUIDE.md](../paper1_data/WRITING_GUIDE.md).
 
-**No results yet.** The full dataset does not exist. Only a dry run with 6 questions has been made.
+**Dataset:** `paper1_data/questions.jsonl`, 50 English questions and their 50 Tanglish twins over two courses (per course and language: 15 A, 5 G, 5 O). `fpga` is "Introduction to FPGA design" (J. Serrano, CERN, 17 pages). `ai` is "Introduction to AI" (WTTC, 44 pages). The author states that the questions were written by hand. The gold pages were proposed by an AI assistant and then confirmed by the author. A second person's labels do not exist yet.
+
+**Results so far:** gate decisions and retrieval for all 100 questions are in `paper1_results/report_gate/report.md`, made with `analyse_paper1.py report --gate-only`. They show what the gate lets through, not what the model would then write.
+
+**Known limits of this set:** `ai-A-002`, `-008`, `-013` and `-014` cover topics that were also used in the AI-written app checks below. `ai-A-007` is partly answered only in a picture on page 21, and the app reads text only.
 
 ### Run log
 
@@ -227,6 +298,23 @@ Add one line for every run, including dry runs. Dry runs are never results.
 | 2026-12-12 20:57 UTC | `bae488b` | Dry run | Same model, hand-set dense gate 0.6, fallback on with scope 0.4. Showed two faults: `【doc p.1】` tags were not read, and the fallback answered an English question in Tanglish | `20261212T205710Z_hybrid_k6_english_gate-calibrated-dense_rewrite-on_with-retrieval_fallback` |
 | 2026-12-12 21:03 UTC | `0bb8104` | Dry run | Current gate, same model, after both fixes | `20261212T210353Z_hybrid_k6_english_gate-current_rewrite-on_with-retrieval` |
 | 2026-12-12 21:05 UTC | `0bb8104` | Dry run | Hand-set dense gate 0.6, fallback on with scope 0.4, same model, after both fixes | `20261212T210558Z_hybrid_k6_english_gate-calibrated-dense_rewrite-on_with-retrieval_fallback` |
+| 2026-12-12 21:47 UTC | `793de30` | **Full run** | Search only, no AI calls, 100 questions. Hybrid, top 6. Also the input for `calibration.json` | `20261212T214711Z_hybrid_k6_english_gate-off_rewrite-off_none` |
+| 2026-12-12 21:48 UTC | `793de30` | **Full run** | Search only, no AI calls, 100 questions. Hybrid, top 3 | `20261212T214827Z_hybrid_k3_english_gate-off_rewrite-off_none` |
+| 2026-12-12 21:49 UTC | `793de30` | **Full run** | Search only, no AI calls, 100 questions. Hybrid, top 10 | `20261212T214940Z_hybrid_k10_english_gate-off_rewrite-off_none` |
+| 2026-12-12 21:50 UTC | `793de30` | **Full run** | Search only, no AI calls, 100 questions. Vector, top 6 | `20261212T215053Z_vector_k6_english_gate-off_rewrite-off_none` |
+| 2026-12-12 21:52 UTC | `793de30` | **Full run** | Search only, no AI calls, 100 questions. Keyword (`english`), top 6 | `20261212T215205Z_keyword_k6_english_gate-off_rewrite-off_none` |
+| 2026-12-12 21:53 UTC | `793de30` | **Full run** | Search only, no AI calls, 100 questions. Hybrid with `simple` keyword config, top 6 | `20261212T215316Z_hybrid_k6_simple_gate-off_rewrite-off_none` |
+| 2026-12-12 21:54 UTC | `793de30` | **Full run** | Search only, no AI calls, 100 questions. Keyword (`simple`), top 6 | `20261212T215427Z_keyword_k6_simple_gate-off_rewrite-off_none` |
+| 2026-12-12 21:55 UTC | `ad94e44` | **Full run** | Gate off, answers by Groq `openai/gpt-oss-120b`. **Stopped on purpose** after about 11 of 100 rows, because the deadline moved closer than the 4 days it needed. Incomplete: not a result | `20261212T215558Z_hybrid_k6_english_gate-off_rewrite-on_with-retrieval` |
+| 2026-12-12 22:03 UTC | `2d1266b` | **Full run** | Gate decisions only, no AI calls. Current gate | `20261212T220304Z_hybrid_k6_english_gate-current_rewrite-off_none` |
+| 2026-12-12 22:04 UTC | `2d1266b` | **Full run** | Gate decisions only, no AI calls. Calibrated dense gate | `20261212T220417Z_hybrid_k6_english_gate-calibrated-dense_rewrite-off_none` |
+| 2026-12-12 22:05 UTC | `2d1266b` | **Full run** | Gate decisions only, no AI calls. Calibrated convex gate | `20261212T220530Z_hybrid_k6_english_gate-calibrated-convex_rewrite-off_none` |
+| 2026-12-12 22:07 UTC | `2d1266b` | **Full run** | Gate decisions only, query rewrite by Groq `openai/gpt-oss-20b` (43 calls). Calibrated dense gate | `20261212T220701Z_hybrid_k6_english_gate-calibrated-dense_rewrite-on_none` |
+| 2026-12-12 22:09 UTC | `2d1266b` | **Full run** | Gate decisions only, same rewrites reused where identical. Calibrated convex gate | `20261212T220929Z_hybrid_k6_english_gate-calibrated-convex_rewrite-on_none` |
+| 2026-12-12 22:11 UTC | see `run.json` | Stopped | Random sample of 40 questions (seed 0), gate off, Groq `openai/gpt-oss-120b`. Daily token limit reached after 1 row. Incomplete: not a result | `20261212T221111Z_hybrid_k6_english_gate-off_rewrite-on_with-retrieval` |
+| 2026-12-12 22:14 UTC, finished 2026-12-13 | see `run.json` | **Full run, sample** | Random sample of 40 questions (seed 0), gate off, answers by Groq `openai/gpt-oss-20b` (`MODEL_SMART` set for this run only, because the daily limit of the 120b model was used up). 40 of 40 rows after two resumes. 18 of 24 A questions answered; 4 of the other 6 were empty replies that hit the output token limit. The 18 answers were rated by two people, as reported by the author: `paper1_data/ratings_sample40.csv` | `20261212T221406Z_hybrid_k6_english_gate-off_rewrite-on_with-retrieval` |
+| 2026-12-12 22:17 UTC | see `run.json` | **Full run** | Gate decisions only, no AI calls. Gate off, rewrite on (never used) | `20261212T221705Z_hybrid_k6_english_gate-off_rewrite-on_none` |
+| 2026-12-12 22:18 UTC | see `run.json` | **Full run** | Gate decisions only, no AI calls. Current gate, rewrite on (never used, because the gate blocked nothing) | `20261212T221818Z_hybrid_k6_english_gate-current_rewrite-on_none` |
 
 Before the first run, the scripts were checked on 2026-12-12 with placeholder questions, a **scripted fake AI model**, the real BGE-M3 and a throwaway Postgres database. That shows the code runs. Its numbers mean nothing and were not kept.
 
@@ -242,8 +330,40 @@ The person who wrote the questions confirmed the classes and pages in `paper1_da
 
 All options and definitions are in the header of each script. Runs are saved in `paper1_results/<run_id>/` (`run.json`, `results.jsonl`) and are committed. They hold questions and answers, but no note text apart from what an answer quotes.
 
+In `--purpose full` runs, an identical request (same model, settings and text) is sent only once. The answer is kept in `paper1_results/saved_answers.jsonl` and reused by later runs, marked `reused`. This keeps the runs within Groq's free limit of 200,000 tokens a day per model ([Groq rate limits](https://console.groq.com/docs/rate-limits), read on 2026-12-13). If the limit is reached, continue the next day with `--resume`.
+
+### Follow-up search
+
+A check of the app made on 2026-12-24 (`c501f86`), not a Paper 1 result. It used the 60 answerable (A) questions, the real BGE-M3 model and Postgres, and no AI calls. It counts how often a gold page is among the 6 chunks. The script and its output were not saved.
+
+| Message | Earlier question | Message only | With the earlier question (now used) |
+|---|---|---|---|
+| "Explain that more" or "Can you give an example of it?" | The dataset question | 17 / 60 | 56 / 60 |
+| The dataset question | Another question of the course, chosen at random | 59 / 60 | 59 / 60 |
+
+### Citation support
+
+A check made on 2026-12-24 (`21c7c09`), not a Paper 1 result. The app has the 120b judge as an option that is off by default ([PROJECT_CONTEXT.md §4.6](PROJECT_CONTEXT.md#46-citation-checking)). Question: can code or an AI model notice that the cited page does not support the answer? It used the 18 answers in `paper1_data/ratings_sample40.csv`. Both raters gave "yes" to 14 of them; the other 4 are listed in the table. "Swapped" cases are **constructed**: a "yes" answer, made to cite another retrieved page that is neither cited nor a gold page.
+
+| Check | False alarms on the 14 | `fpga-A-009-ta` (no, no) | `fpga-A-002-ta` (partly, partly) | `ai-A-007-en` (yes, partly) | `ai-A-013-ta` (yes, partly) | Swapped found |
+|---|---|---|---|---|---|---|
+| Shared words, no AI | 1 | found | missed | missed | missed | 61 / 62 |
+| BGE-M3 similarity, no AI | 1 | found | missed | missed | found | 61 / 62 |
+| Both of these agree, no AI | 0 | found | missed | missed | missed | 60 / 62 |
+| AI judge, Groq `openai/gpt-oss-120b` | 0 | found | found | found | missed | 6 / 6 |
+| AI judge, Groq `openai/gpt-oss-20b` | 1 | found | missed | missed | missed | 6 / 6 |
+
+- The checks without AI flag an answer when an uncited retrieved page matches it better than every cited page. No threshold was tuned. They can find a wrong page number, not a claim that is on no page.
+- **Too small to prove a check works.** Only one real answer has a clear "no". The combined rule was chosen after seeing the first two rows. All 18 answers were written in English by `gpt-oss-20b`, so Tanglish answers were not tested.
+- **JSON mode makes the 120b judge worse.** With Groq's JSON mode it missed both "partly" answers that it finds without it, in two tries out of two. So the app does not use JSON mode here.
+- **The app's judge was not run on all 24 cases again.** It sends the same messages as the measured one, but Groq refused more calls that day after two answers (`ai-A-007-en`: "partly"; `ai-A-013-ta`: "yes", the same as in the table).
+- **Live, with an earlier JSON-mode version:** three Tanglish dataset questions got Tanglish answers that cited the gold page and passed the judge. Before that, two of them were hidden, because the judge call came too soon after the answer for Groq's limit per minute.
+- **The backup models are weaker or unmeasured as judges.** When `gpt-oss-120b` is over its limit, OpenRouter's `llama-3.3-70b-instruct` or, last, `gpt-oss-20b` (row above) gives the verdict. Llama could not be measured: OpenRouter refused most calls (HTTP 402). On one good answer (`ai-A-015-ta`) it wrongly said "partly".
+- The script and its output were not saved.
+
 ### What to know when reading the numbers
 
+- **The runs used an older answer check.** Until 2026-12-24 an answer without any citation counted as grounded; now it counts as `unverified`. The saved runs hold no grounded answer without a citation, so this rule would not have changed them. The prompt for one PDF without chat history is the same as before.
 - **The harness computes the keyword index in the query; the app reads `chunks.tsv`** ([PROJECT_CONTEXT.md §4.4](PROJECT_CONTEXT.md#44-hybrid-search)). Both index the heading and text, so the `english` hybrid condition matches the app once migration `012` is applied. Without it, the app matches the **vector** condition.
 - **Keyword search needs every word to match.** `plainto_tsquery` joins all words with AND, so a full question finds little, above all with the `simple` config or in Tanglish. It is a weaker baseline than BM25.
 - **The scope check only knows the uploaded units.** Topics are made from the uploaded PDF, not from the syllabus. A G question about a withheld unit may look off-topic to it.

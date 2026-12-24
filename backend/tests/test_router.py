@@ -24,6 +24,7 @@ from app.ai.harness.fake import FakeLLM
 from app.ai.harness.gateway import LLMGateway
 from app.ai.insights.insights_gen import (
     compute_course_insights_aggregates,
+    format_deterministic_insights_overview,
     generate_insights_summary,
 )
 from app.ai.router.router import route_message
@@ -115,6 +116,14 @@ def test_deterministic_keywords():
     assert match_q is not None
     assert match_q.agent == "quiz_gen"
     assert match_q.topic_hint == "derivatives"
+
+    for text in (
+        "make flashcards on clock domain crossing",
+        "Create a quiz about clock domain crossing?",
+        "practice questions on clock domain crossing",
+    ):
+        assert match_deterministic_rules(text).topic_hint == "clock domain crossing", text
+    assert match_deterministic_rules("make some flashcards").topic_hint is None
 
     match_f = match_deterministic_rules("Make flashcards for integration formulas")
     assert match_f is not None
@@ -395,7 +404,7 @@ async def test_langgraph_routes_confirmation_chip(db_session: Session, router_us
     result = await tutor_app.ainvoke(state)
 
     assert result["confirmation_chip"] is not None
-    assert "Replan your study roadmap?" in result["confirmation_chip"]
+    assert "Create or update your study roadmap?" in result["confirmation_chip"]
     assert "Before I proceed:" in result["final_reply"]
 
 
@@ -406,3 +415,54 @@ def test_guardrail_audit_never_contains_message_text(db_session: Session, router
         assert not hasattr(ev, "message_text")
         assert not hasattr(ev, "document_text")
         assert not hasattr(ev, "query")
+
+
+def test_overview_does_not_praise_a_student_without_quiz_attempts(
+    db_session, router_user, router_course
+):
+    aggregates = compute_course_insights_aggregates(
+        course_id=router_course.id, user_id=router_user.id, db=db_session
+    )
+    assert "Not known yet" in format_deterministic_insights_overview(aggregates)
+    assert "on track" in format_deterministic_insights_overview({**aggregates, "quiz_attempts": 3})
+
+
+@pytest.mark.asyncio
+async def test_failed_classification_is_not_cached():
+    """One provider outage must not send the same message to the tutor for the next hour."""
+    cache = InMemoryCache()
+    message = "I would love some help with my upcoming material"
+
+    async def down(request, provider, model):
+        raise RuntimeError("no provider")
+
+    broken = LLMGateway(caller=down, base_backoff_s=0.0, max_backoff_s=0.0)
+    first = await route_message(message, gateway=broken, cache=cache)
+    assert first.reason_code in ("llm_fallback", "low_confidence_fallback")
+
+    fake = FakeLLM(default_response=json.dumps(
+        {"agent": "insights", "confidence": 0.9, "reason_code": "progress"}))
+    second = await route_message(
+        message, gateway=LLMGateway(caller=fake.complete, base_backoff_s=0.0), cache=cache
+    )
+    assert second.agent == "insights"
+
+
+@pytest.mark.asyncio
+async def test_cached_route_depends_on_the_chat_before_it():
+    """"Another one please" means a quiz after a quiz and cards after cards."""
+    cache = InMemoryCache()
+
+    async def follow(request, provider, model):
+        agent = "quiz_gen" if "quiz" in request.messages[-2].content else "flashcards"
+        return await FakeLLM(default_response=json.dumps(
+            {"agent": agent, "confidence": 0.9, "reason_code": "follow_up"}
+        )).complete(request, provider, model)
+
+    gateway = LLMGateway(caller=follow, base_backoff_s=0.0)
+    for said, agent in (("Your quiz is ready", "quiz_gen"), ("Your cards are ready", "flashcards")):
+        decision = await route_message(
+            "Another one please", history=[{"role": "assistant", "content": said}],
+            gateway=gateway, cache=cache,
+        )
+        assert decision.agent == agent

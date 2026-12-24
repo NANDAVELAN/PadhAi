@@ -24,7 +24,7 @@ Nothing has been deployed yet. Every step here is a manual step for a person: au
 | Frontend | Static React build (`frontend/dist`) | n/a | Any static host. Firebase Hosting is configured (`firebase.json`). |
 | Backend API | FastAPI + Uvicorn (`backend/Dockerfile`) | Not measured without local embeddings | Also runs document processing as a background task after the upload request returns. |
 | Embeddings | BGE-M3, 1024 dimensions | **About 2.9 GB peak** in the backend process with local BGE-M3 on CPU (measured 2026-12-12) | Either inside the backend (local) or a separate hosted endpoint. |
-| Database | PostgreSQL 16 + `vector` extension | Provider-managed | Migrations: `alembic upgrade head` (currently `013`). One backend process opens at most 50 connections (`backend/app/db/session.py`); check the plan's limit. |
+| Database | PostgreSQL 16 + `vector` extension | Provider-managed | Migrations: `alembic upgrade head` (currently `014`). One backend process opens at most 50 connections (`backend/app/db/session.py`); check the plan's limit. |
 | Auth | Firebase Authentication | n/a | The backend needs `FIREBASE_PROJECT_ID`. |
 | AI models | OpenRouter / Groq / Cerebras / Google AI Studio | n/a | Free tiers or pay per use, per provider. |
 
@@ -231,7 +231,7 @@ docker exec padhai-postgres rm /tmp/restore.dump
   3. Send one chat question to check it works.
   4. Revoke the old key.
 
-  Each of these settings may hold **several keys separated by commas**. The gateway rotates through them and moves to the next key on HTTP 429.
+  Each of these settings may hold **several keys separated by commas**. Calls take turns through the keys, across requests; a retry after HTTP 429 uses the next key.
 - **Firebase Admin key** (only where `GOOGLE_APPLICATION_CREDENTIALS` is used, for example locally):
   1. Firebase Console → Project settings → Service accounts → Generate new private key.
   2. Replace the file, and restart.
@@ -260,7 +260,7 @@ These are the values in `.env.example`. The code defaults still name the shut-do
 - Only four providers are built in: `openrouter`, `groq`, `cerebras`, `google` (`backend/app/ai/harness/gateway.py`). **Adding another provider needs a code change.** Listing it in `LLM_CHAIN` is not enough.
 - **Automatic failover:**
   - Each call times out after 30 s (`LLM_TIMEOUT_S`) and is retried up to 2 times (`LLM_MAX_RETRIES`).
-  - After **3** failures in a row, a provider is skipped for **30 s** and the next provider in `LLM_CHAIN` is used.
+  - After **3** failures in a row, a provider is tried last for **30 s**: the other providers in `LLM_CHAIN` go first. All requests of one backend process share this.
 - **Long outage:** reorder `LLM_CHAIN` to put a healthy provider first (for example `LLM_CHAIN=openrouter,groq,cerebras,google`), redeploy, then check `/health` and the logs.
 
 ### 6.4 Cost alerts
