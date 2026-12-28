@@ -21,8 +21,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Optional local embeddings (EMBED_PROVIDER=local). Not used by default: the project rule is
-# hosted models only; the default is hosted BGE-M3 via Hugging Face Inference.
+# Local BGE-M3 embeddings on CPU (EMBED_PROVIDER=local, the default in .env.example).
+# Kept as an extra so installs that use hosted embeddings, like the Docker image, need no torch.
 local-embeddings = [
     "sentence-transformers>=3.0.0",
     "torch>=2.2.0",
