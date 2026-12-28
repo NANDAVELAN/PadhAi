@@ -7,7 +7,7 @@ This page is the starting point; the full story is in [docs/PROJECT_CONTEXT.md](
 
 > **Study smart.** · *Padikka vaa. Progress panna po!*
 
-**Status:** a working prototype. Upload, chat and quizzes were tested end to end in a browser on 2026-12-12. Flashcards, the study plan, lessons, the dashboard after real use and the camera have not been tested in a browser yet. See [what works and what doesn't](docs/PROJECT_CONTEXT.md#3-features-and-their-status).
+**Status:** a working prototype. Upload, chat, quizzes, flashcards, the study plan, lessons and the dashboard have been tested end to end in a browser (2026-12-12 to 2026-12-24). The camera has only been tested with a still photo, not with a real person. See [what works and what doesn't](docs/PROJECT_CONTEXT.md#3-features-and-their-status).
 
 ---
 
